@@ -105,7 +105,7 @@ terraform apply
 
 ## Vídeo Pitch
 
-🎥 [Link do YouTube – a ser adicionado]
+🎥 <a href="https://youtu.be/yck9j1RPGD8" target="_blank">Vídeo pitch youtube</a>
 
 ## Referências
 
