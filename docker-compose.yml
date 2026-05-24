@@ -1,0 +1,150 @@
+version: "3.9"
+
+networks:
+  loja-net:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  rabbitmq-data:
+
+services:
+  # ─────────────────────────────────────────────
+  # Infraestrutura
+  # ─────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-lojaveloz}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lojaveloz123}
+      POSTGRES_DB: ${POSTGRES_DB:-pedidosveloz}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - loja-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-lojaveloz}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-lojaveloz}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-lojaveloz123}
+    ports:
+      - "15672:15672"   # Management UI
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks:
+      - loja-net
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  # ─────────────────────────────────────────────
+  # Microsserviços
+  # ─────────────────────────────────────────────
+  api-gateway:
+    build:
+      context: ./services/api-gateway
+      target: development
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      PEDIDOS_URL: http://pedidos:3001
+      PAGAMENTOS_URL: http://pagamentos:3002
+      ESTOQUE_URL: http://estoque:3003
+    depends_on:
+      pedidos:
+        condition: service_healthy
+      pagamentos:
+        condition: service_healthy
+      estoque:
+        condition: service_healthy
+    networks:
+      - loja-net
+    volumes:
+      - ./services/api-gateway/src:/app/src   # hot-reload in dev
+
+  pedidos:
+    build:
+      context: ./services/pedidos
+      target: development
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 3001
+      DATABASE_URL: postgresql://${POSTGRES_USER:-lojaveloz}:${POSTGRES_PASSWORD:-lojaveloz123}@postgres:5432/${POSTGRES_DB:-pedidosveloz}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-lojaveloz}:${RABBITMQ_PASS:-lojaveloz123}@rabbitmq:5672
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - loja-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:3001/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - ./services/pedidos/src:/app/src
+
+  pagamentos:
+    build:
+      context: ./services/pagamentos
+      target: development
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 3002
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-lojaveloz}:${RABBITMQ_PASS:-lojaveloz123}@rabbitmq:5672
+      PAYMENT_GATEWAY_URL: ${PAYMENT_GATEWAY_URL:-https://sandbox.payment-provider.com}
+      PAYMENT_GATEWAY_KEY: ${PAYMENT_GATEWAY_KEY:-sandbox-key}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - loja-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:3002/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - ./services/pagamentos/src:/app/src
+
+  estoque:
+    build:
+      context: ./services/estoque
+      target: development
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 3003
+      DATABASE_URL: postgresql://${POSTGRES_USER:-lojaveloz}:${POSTGRES_PASSWORD:-lojaveloz123}@postgres:5432/${POSTGRES_DB:-pedidosveloz}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-lojaveloz}:${RABBITMQ_PASS:-lojaveloz123}@rabbitmq:5672
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - loja-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:3003/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - ./services/estoque/src:/app/src

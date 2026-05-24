@@ -1,0 +1,71 @@
+# Observabilidade – Stack completa
+# Instale via Helm:
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#   helm repo add jaegertracing https://jaegertracing.github.io/helm-charts
+#   helm repo update
+#   helm install kube-prometheus prometheus-community/kube-prometheus-stack -n observability --create-namespace -f prometheus-values.yaml
+#   helm install jaeger jaegertracing/jaeger -n observability
+
+# ─── Prometheus ServiceMonitor ───────────────────────────────────────────────
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: loja-veloz-monitor
+  namespace: loja-veloz
+  labels:
+    release: kube-prometheus
+spec:
+  selector:
+    matchLabels:
+      app: pedidos
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+
+---
+# ─── Jaeger (tracing distribuído) ────────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jaeger
+  namespace: observability
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: jaeger
+  template:
+    metadata:
+      labels:
+        app: jaeger
+    spec:
+      containers:
+        - name: jaeger
+          image: jaegertracing/all-in-one:1.55
+          ports:
+            - containerPort: 16686   # UI
+            - containerPort: 4317    # OTLP gRPC
+            - containerPort: 4318    # OTLP HTTP
+          env:
+            - name: COLLECTOR_OTLP_ENABLED
+              value: "true"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jaeger-svc
+  namespace: observability
+spec:
+  selector:
+    app: jaeger
+  ports:
+    - name: ui
+      port: 16686
+      targetPort: 16686
+    - name: otlp-grpc
+      port: 4317
+      targetPort: 4317
+    - name: otlp-http
+      port: 4318
+      targetPort: 4318
